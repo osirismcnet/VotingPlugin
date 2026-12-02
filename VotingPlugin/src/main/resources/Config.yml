@@ -487,6 +487,26 @@ LoadTopVoter:
 # Set to -1 for no limit
 MaxiumNumberOfTopVotersToLoad: 1000
 
+# Optional read-only JSON API for website statistics (top voters, vote party).
+# It only serves the rankings already loaded above (see LoadTopVoter); it never touches player storage.
+# Routes: /api/health, /api/stats, /api/top, /api/top/<alltime|monthly|weekly|daily>?limit=N,
+#         /api/player/<exactName>, /api/voteparty
+# Keep Host on 127.0.0.1 and put it behind your web server/reverse proxy when possible.
+WebApi:
+  Enabled: false
+  Host: '127.0.0.1'
+  Port: 8085
+  # Optional. When set, requests need the header "Authorization: Bearer <Token>"
+  Token: ''
+  # Origins allowed to call the API from a browser, e.g. 'https://example.com' (or '*')
+  CorsOrigins: []
+  DefaultLimit: 10
+  # Hard cap is 100
+  MaxLimit: 100
+  # How often the cached snapshot is rebuilt (5-3600)
+  RefreshSeconds: 30
+  ExposeVoteParty: true
+
 # When top voter awards are given (even if there are none listed) it will store top voters
 # Files will created in TopVoters folder.
 # Monthly top voters are always saved by default now

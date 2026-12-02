@@ -361,6 +361,8 @@ public class VotingPluginMain extends AdvancedCorePlugin {
 	private VoteLogManager voteLogManager;
 	private VotingPluginWebhookManager webhookManager;
 
+	private com.bencodez.votingplugin.webapi.StatsWebApiService statsWebApi;
+
 	public boolean isUpdate() {
 		return backgroundTask != null && backgroundTask.isRequested();
 	}
@@ -546,6 +548,51 @@ public class VotingPluginMain extends AdvancedCorePlugin {
 		var raw = new LinkedHashMap<>(getTopVoter(top));
 		return filter == null || !isEnabled() ? java.util.concurrent.CompletableFuture.completedFuture(raw)
 				: filter.projectAsync(raw, configFile != null && configFile.isHideTopVoterIfNotPlayedBefore());
+	}
+
+	private void startStatsWebApi() {
+		try {
+			if (statsWebApi == null) {
+				statsWebApi = new com.bencodez.votingplugin.webapi.StatsWebApiService(getLogger(),
+						this::buildStatsWebApiSnapshot);
+			}
+			statsWebApi.apply(com.bencodez.votingplugin.webapi.StatsWebApiSettings
+					.from(configFile.getData().getConfigurationSection("WebApi")));
+		} catch (RuntimeException e) {
+			getLogger().warning("Could not configure web API: " + e.getClass().getName());
+		}
+	}
+
+	private com.bencodez.votingplugin.webapi.StatsSnapshot buildStatsWebApiSnapshot() {
+		var tops = new LinkedHashMap<String, java.util.List<com.bencodez.votingplugin.webapi.StatsSnapshot.Entry>>();
+		for (TopVoter top : TopVoter.values()) {
+			if (!configFile.getLoadTopVoter(top)) continue;
+			LinkedHashMap<TopVoterPlayer, Integer> ranking;
+			try {
+				ranking = getTopVoterDisplayAsync(top).toCompletableFuture().get(10, java.util.concurrent.TimeUnit.SECONDS);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return null;
+			} catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+				return null;
+			}
+			var rows = new java.util.ArrayList<com.bencodez.votingplugin.webapi.StatsSnapshot.Entry>(ranking.size());
+			int rank = 0;
+			for (var e : ranking.entrySet()) {
+				rows.add(new com.bencodez.votingplugin.webapi.StatsSnapshot.Entry(++rank, e.getKey().getUuid(),
+						e.getKey().getPlayerName(), e.getValue() == null ? 0 : e.getValue()));
+			}
+			tops.put(top.toString().toLowerCase(java.util.Locale.ROOT), rows);
+		}
+		com.bencodez.votingplugin.webapi.StatsSnapshot.VotePartyStatus party = null;
+		var settingsSection = configFile.getData().getConfigurationSection("WebApi");
+		boolean exposeParty = settingsSection == null || settingsSection.getBoolean("ExposeVoteParty", true);
+		if (exposeParty && voteParty != null && specialRewardsConfig != null
+				&& specialRewardsConfig.isVotePartyEnabled()) {
+			party = new com.bencodez.votingplugin.webapi.StatsSnapshot.VotePartyStatus(voteParty.getTotalVotes(),
+					voteParty.getVotesRequired());
+		}
+		return new com.bencodez.votingplugin.webapi.StatsSnapshot(System.currentTimeMillis(), tops, party);
 	}
 
 	private final java.util.concurrent.atomic.AtomicLong topVoterDisplayGeneration = new java.util.concurrent.atomic.AtomicLong();
@@ -973,6 +1020,7 @@ public class VotingPluginMain extends AdvancedCorePlugin {
 
 		webhookManager = new VotingPluginWebhookManager(this);
 		webhookManager.load();
+		startStatsWebApi();
 
 		if (getSpecialRewardsConfig().isNameMCLikeRewardEnabled()) {
 			nameMCLikeCheckerTask = new NameMCLikeCheckerTask(this);
@@ -2312,6 +2360,9 @@ public class VotingPluginMain extends AdvancedCorePlugin {
 			runUnloadStep("webhook manager", () -> {
 				if (webhookManager != null) webhookManager.shutdown();
 			});
+			runUnloadStep("web API", () -> {
+				if (statsWebApi != null) statsWebApi.stop();
+			});
 			runUnloadStep("local Votifier ingress", () -> {
 				localVotifierIngressClosed = true;
 				localVotifierIngressReady = false;
@@ -2556,6 +2607,7 @@ public class VotingPluginMain extends AdvancedCorePlugin {
 		}
 
 		if (webhookManager != null) { webhookManager.reload(); }
+		startStatsWebApi();
 
 		coolDownCheck.checkEnabled();
 
